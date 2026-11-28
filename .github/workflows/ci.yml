@@ -21,7 +21,7 @@ jobs:
         ports: ['6379:6379']
         options: --health-cmd="redis-cli ping" --health-interval=3s --health-timeout=2s --health-retries=20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
         with:
           persist-credentials: false
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
@@ -39,7 +39,7 @@ jobs:
           composer install --no-interaction --prefer-dist --no-progress
           composer check-platform-reqs
           if git ls-files | grep -E '(^|/)(\.env|vendor/|node_modules/)|\.(sqlite3?|pem|pfx|key)$' | grep -vE '^\.env\.example$'; then exit 1; fi
-          if git grep -lEI '(-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----|ghp_[a-zA-Z0-9]{36}|AKIA[0-9A-Z]{16})' -- ':!.github/workflows/ci.yml'; then exit 1; fi
+          if git grep -lEI '(-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----|gh[pousr]_[a-zA-Z0-9]{36,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16})' -- ':!.github/workflows/ci.yml'; then exit 1; fi
           find app bootstrap config database/migrations public routes tests ci -name '*.php' -print0 | xargs -0 -n1 php -l
           vendor/bin/pint --test
           vendor/bin/phpstan analyse -c phpstan.neon --no-progress --memory-limit=512M
@@ -89,11 +89,25 @@ jobs:
           curl --fail --silent --max-time 5 http://127.0.0.1:18080/up >/dev/null
           docker compose exec -T app sh -c 'test "$(id -u)" -ne 0'
           docker compose ps
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+          # Scan immutable inputs and the actual built application image before cleanup.
+          scanner="$RUNNER_TEMP/trivy-0.76.2"
+          mkdir -p "$scanner"
+          curl --fail --silent --show-error --location --retry 2 --proto '=https' https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz --output "$scanner/trivy.tar.gz"
+          echo "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  $scanner/trivy.tar.gz" | sha256sum -c -
+          tar -xzf "$scanner/trivy.tar.gz" -C "$scanner" trivy
+          scan_status=0
+          for service in app mysql redis http; do
+            image=$(docker inspect --format '{{.Image}}' "$(docker compose ps -q "$service")")
+            test -n "$image"
+            "$scanner/trivy" image --image-src docker --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format json --output "build/trivy-$service.json" --timeout 5m --no-progress "$image" || scan_status=1
+          done
+          test "$scan_status" -eq 0
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
           name: local-contracts
           path: |
+            build/trivy-*.json
             build/clover.xml
             build/sqlite.xml
             build/mysql.xml

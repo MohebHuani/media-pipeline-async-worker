@@ -77,7 +77,30 @@ try {
     $p = new Process([PHP_BINARY, 'artisan', 'queue:work', 'redis', '--queue='.$queue, '--once', '--sleep=0', '--no-interaction'], $root, null, null, 60);
     $p->mustRun();
     gate(DB::table('media_assets')->find($ids[0])->variants === $manifests[$ids[0]] && Queue::connection('redis')->size($queue) === 0, 'Duplicate changed manifest');
-    echo json_encode(['status' => 'PASS', 'workers' => 3, 'jobs_per_worker' => $counts, 'assets' => count($ids), 'duplicate_manifest_unchanged' => true, 'backend' => 'MySQL, Redis queue and Redis locks'], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR).PHP_EOL;
+    // Induce a terminal missing-original failure on an isolated fixture, then restore and redrive.
+    $source = DB::table('media_assets')->find($ids[0]);
+    $originalBytes = Storage::disk()->get($source->original_path);
+    gate(is_string($originalBytes), 'Original fixture unavailable');
+    $missingPath = 'originals/'.Str::uuid();
+    $recoverId = DB::table('media_assets')->insertGetId(['original_path' => $missingPath, 'mime_type' => 'image/png', 'original_bytes' => strlen($originalBytes), 'webp_status' => 'pending', 'created_at' => now(), 'updated_at' => now()]);
+    $failedBefore = DB::table('failed_jobs')->count();
+    $job = new ConvertMediaToWebpJob($recoverId);
+    $job->tries = 1;
+    dispatch($job);
+    $run = fn () => (new Process([PHP_BINARY, 'artisan', 'queue:work', 'redis', '--queue='.$queue, '--once', '--sleep=0', '--no-interaction'], $root, null, null, 60))->mustRun();
+    $run();
+    gate(DB::table('media_assets')->find($recoverId)->webp_status === 'failed' && DB::table('failed_jobs')->count() === $failedBefore + 1 && Queue::connection('redis')->size($queue) === 0, 'Terminal media failure was not retained');
+    gate(Storage::disk()->put($missingPath, $originalBytes, 'private'), 'Fixture restore failed');
+    (new Process([PHP_BINARY, 'artisan', 'media:optimize-batch', '--retry-failed', '--after='.max($ids), '--no-interaction'], $root, null, null, 30))->mustRun();
+    gate(Queue::connection('redis')->size($queue) === 1, 'Media redrive not queued');
+    $run();
+    $recovered = DB::table('media_assets')->find($recoverId);
+    gate($recovered->webp_status === 'completed' && Queue::connection('redis')->size($queue) === 0 && Storage::disk()->get($missingPath) === $originalBytes, 'Media redrive failed');
+    foreach (json_decode($recovered->variants, true, 512, JSON_THROW_ON_ERROR) as $width => $path) {
+        $info = getimagesizefromstring(Storage::disk()->get($path));
+        gate($info && $info[0] === (int) $width && $info[2] === IMAGETYPE_WEBP, 'Recovered variant invalid');
+    }
+    echo json_encode(['status' => 'PASS', 'terminal_failure_retained' => true, 'redrive_completed' => true, 'workers' => 3, 'jobs_per_worker' => $counts, 'assets' => count($ids), 'duplicate_manifest_unchanged' => true, 'backend' => 'MySQL, Redis queue and Redis locks'], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR).PHP_EOL;
     $rc = 0;
 } catch (Throwable $e) {
     fwrite(STDERR, $e->getMessage().PHP_EOL);
