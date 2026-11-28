@@ -1,0 +1,100 @@
+name: Application verification
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+        env:
+          MYSQL_DATABASE: portfolio_ci
+          MYSQL_USER: portfolio_ci
+          MYSQL_PASSWORD: ephemeral-ci-only
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-timeout=3s --health-retries=30
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports: ['6379:6379']
+        options: --health-cmd="redis-cli ping" --health-interval=3s --health-timeout=2s --health-retries=20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, redis, gd, exif, fileinfo, intl, mbstring, bcmath, pcntl
+          coverage: xdebug
+          tools: composer:v2
+      - name: Lockfile, source hygiene and platform
+        run: |
+          set -euo pipefail
+          mkdir -p bootstrap/cache storage/framework/{cache/data,sessions,views} storage/logs storage/app/private build
+          composer validate --strict
+          composer audit --locked
+          composer install --no-interaction --prefer-dist --no-progress
+          composer check-platform-reqs
+          if git ls-files | grep -E '(^|/)(\.env|vendor/|node_modules/)|\.(sqlite3?|pem|pfx|key)$' | grep -vE '^\.env\.example$'; then exit 1; fi
+          if git grep -lEI '(-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----|ghp_[a-zA-Z0-9]{36}|AKIA[0-9A-Z]{16})' -- ':!.github/workflows/ci.yml'; then exit 1; fi
+          find app bootstrap config database/migrations public routes tests ci -name '*.php' -print0 | xargs -0 -n1 php -l
+          vendor/bin/pint --test
+          vendor/bin/phpstan analyse -c phpstan.neon --no-progress --memory-limit=512M
+      - name: SQLite contracts and coverage
+        run: |
+          set -euo pipefail
+          printf '%s\n' APP_ENV=testing APP_DEBUG=false > .env
+          XDEBUG_MODE=coverage vendor/bin/pest --colors=never --fail-on-warning --coverage-filter app --coverage-clover build/clover.xml --log-junit build/sqlite.xml | tee build/sqlite-pest.log
+          ! grep -Eq 'Tests:.*[1-9][0-9]* warnings?' build/sqlite-pest.log
+      - name: Real MySQL and Redis
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_DATABASE: portfolio_ci
+          DB_USERNAME: portfolio_ci
+          DB_PASSWORD: ephemeral-ci-only
+          REDIS_HOST: 127.0.0.1
+          REDIS_CLIENT: phpredis
+          CACHE_STORE: redis
+          QUEUE_CONNECTION: sync
+        run: |
+          set -euo pipefail
+          export APP_KEY="base64:$(openssl rand -base64 32)"
+          php artisan migrate --force
+          php ci/services.php
+          CACHE_STORE=array XDEBUG_MODE=off vendor/bin/pest --colors=never --fail-on-warning --log-junit build/mysql.xml | tee build/mysql-pest.log
+          ! grep -Eq 'Tests:.*[1-9][0-9]* warnings?' build/mysql-pest.log
+          php ci/redis-worker.php | tee build/redis-integration.json
+      - name: Build isolated application image
+        run: |
+          set -euo pipefail
+          export APP_KEY="base64:$(openssl rand -base64 32)"
+          export DB_PASSWORD="$(openssl rand -hex 24)" DB_ROOT_PASSWORD="$(openssl rand -hex 24)" PAYMENT_WEBHOOK_SECRET="$(openssl rand -hex 32)" MEDIA_INGEST_TOKEN="$(openssl rand -hex 32)"
+          docker compose config --quiet
+          export HTTP_PORT=18080
+          export COMPOSE_PROJECT_NAME=portfolio-ci
+          trap 'docker compose down -v --remove-orphans' EXIT
+          docker compose up -d --build --wait --wait-timeout 120
+          docker compose exec -T app php artisan migrate --force
+          docker compose exec -T app php artisan --version
+          for i in $(seq 1 30); do
+            if curl --fail --silent --max-time 4 http://127.0.0.1:18080/up >/dev/null; then break; fi
+            sleep 2
+          done
+          curl --fail --silent --max-time 5 http://127.0.0.1:18080/up >/dev/null
+          docker compose exec -T app sh -c 'test "$(id -u)" -ne 0'
+          docker compose ps
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: local-contracts
+          path: |
+            build/clover.xml
+            build/sqlite.xml
+            build/mysql.xml
+            build/redis-integration.json
+          retention-days: 1

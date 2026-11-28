@@ -1,0 +1,1 @@
+No new licensing decision is made by this delivery. The Composer manifest declares MIT. The owner should confirm that declaration and any third-party notices before distributing a licensed public release.
