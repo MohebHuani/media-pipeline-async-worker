@@ -1,0 +1,11 @@
+services:
+  mysql:
+    environment:
+      MYSQL_DATABASE: portfolio_ci
+      MYSQL_USER: portfolio_ci
+      MYSQL_PASSWORD: ephemeral-ci-only
+    ports:
+      - "127.0.0.1:3306:3306"
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"

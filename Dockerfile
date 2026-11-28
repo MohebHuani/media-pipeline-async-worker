@@ -1,4 +1,5 @@
 FROM php:8.3-fpm-alpine@sha256:1180fcd9c96923142c08b3bb6b7fac865dbf3c802fc9f42982e5323aedee97a8
+RUN apk upgrade --no-cache && apk add --no-cache 'libxml2>=2.13.9-r5'
 RUN apk add --no-cache git unzip libzip-dev icu-dev oniguruma-dev $PHPIZE_DEPS  libwebp-dev libjpeg-turbo-dev libpng-dev
 RUN docker-php-ext-install pdo_mysql intl bcmath pcntl zip && pecl install redis && docker-php-ext-enable redis
 RUN docker-php-ext-configure gd --with-webp --with-jpeg && docker-php-ext-install gd exif

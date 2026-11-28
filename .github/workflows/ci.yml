@@ -6,20 +6,6 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    services:
-      mysql:
-        image: mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
-        env:
-          MYSQL_DATABASE: portfolio_ci
-          MYSQL_USER: portfolio_ci
-          MYSQL_PASSWORD: ephemeral-ci-only
-          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
-        ports: ['3306:3306']
-        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-timeout=3s --health-retries=30
-      redis:
-        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
-        ports: ['6379:6379']
-        options: --health-cmd="redis-cli ping" --health-interval=3s --health-timeout=2s --health-retries=20
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
         with:
@@ -64,6 +50,10 @@ jobs:
         run: |
           set -euo pipefail
           export APP_KEY="base64:$(openssl rand -base64 32)"
+          export DB_PASSWORD=ephemeral-ci-only DB_ROOT_PASSWORD="$(openssl rand -hex 24)" PAYMENT_WEBHOOK_SECRET="$(openssl rand -hex 32)" MEDIA_INGEST_TOKEN="$(openssl rand -hex 32)"
+          services=(docker compose -p portfolio-ci-contracts -f docker-compose.yml -f deploy/compose.ci-services.yml)
+          trap '"${services[@]}" down -v --remove-orphans' EXIT
+          "${services[@]}" up -d --build --wait --wait-timeout 120 mysql redis
           php artisan migrate --force
           php ci/services.php
           CACHE_STORE=array XDEBUG_MODE=off vendor/bin/pest --colors=never --fail-on-warning --log-junit build/mysql.xml | tee build/mysql-pest.log
@@ -88,6 +78,9 @@ jobs:
           done
           curl --fail --silent --max-time 5 http://127.0.0.1:18080/up >/dev/null
           docker compose exec -T app sh -c 'test "$(id -u)" -ne 0'
+          docker compose exec -T http sh -c 'test "$(id -u)" -ne 0'
+          docker compose exec -T worker sh -c 'test "$(id -u)" -ne 0'
+          docker compose exec -T mysql sh -c 'grep -Eq "^Uid:[[:space:]]+[1-9][0-9]*[[:space:]]" /proc/1/status'
           docker compose ps
           # Scan immutable inputs and the actual built application image before cleanup.
           scanner="$RUNNER_TEMP/trivy-0.76.2"
@@ -96,7 +89,7 @@ jobs:
           echo "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  $scanner/trivy.tar.gz" | sha256sum -c -
           tar -xzf "$scanner/trivy.tar.gz" -C "$scanner" trivy
           scan_status=0
-          for service in app mysql redis http; do
+          for service in app worker mysql redis http; do
             image=$(docker inspect --format '{{.Image}}' "$(docker compose ps -q "$service")")
             test -n "$image"
             "$scanner/trivy" image --image-src docker --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format json --output "build/trivy-$service.json" --timeout 5m --no-progress "$image" || scan_status=1
