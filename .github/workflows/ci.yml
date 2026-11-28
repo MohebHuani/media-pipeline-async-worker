@@ -78,8 +78,9 @@ jobs:
           export HTTP_PORT=18080
           export COMPOSE_PROJECT_NAME=portfolio-ci
           trap 'docker compose down -v --remove-orphans' EXIT
+          docker compose up -d --wait --wait-timeout 120 mysql redis
+          docker compose run --rm --build --no-deps app php artisan migrate --force
           docker compose up -d --build --wait --wait-timeout 120
-          docker compose exec -T app php artisan migrate --force
           docker compose exec -T app php artisan --version
           for i in $(seq 1 30); do
             if curl --fail --silent --max-time 4 http://127.0.0.1:18080/up >/dev/null; then break; fi

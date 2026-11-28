@@ -54,8 +54,9 @@ services:
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD}
     volumes:
       - db:/var/lib/mysql
+      - ./deploy/mysql-healthcheck.sh:/opt/mysql-healthcheck.sh:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      test: ["CMD", "sh", "/opt/mysql-healthcheck.sh"]
       interval: 5s
       timeout: 5s
       retries: 20
