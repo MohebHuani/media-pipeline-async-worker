@@ -31,7 +31,7 @@ Four synthetic assets totaling 247,891 bytes yielded 34,092 bytes of variants in
 
 **Reproduce:** `php tools/worker-acceptance.php` creates synthetic fixtures and runs separate workers against isolated SQLite, file locks and local private storage. Compare input/output bytes and inspect the retry checks, not just elapsed time.
 
-Read [architecture](ARCHITECTURE.md), [decision record](docs/adr/0001-consistency-boundary.md), [OpenAPI](docs/openapi.yaml), [Postman requests](docs/postman.collection.json), [test instructions](docs/TESTING.md) and the [license proposal](docs/LICENSE-PROPOSAL.md). Supply tokens in a private local Postman environment. 
+Read [architecture](ARCHITECTURE.md), [decision record](docs/adr/0001-consistency-boundary.md), [OpenAPI](docs/openapi.yaml), [Postman requests](docs/postman.collection.json), [test instructions](docs/TESTING.md) and the [MIT license](LICENSE). Supply tokens in a private local Postman environment.
 
 ## Verified engineering evidence — 28 November 2026
 
@@ -40,3 +40,7 @@ The private hosted [CI run](https://github.com/MohebHuani/media-pipeline-async-w
 Nine synthetic images processed by three Redis queue workers (3 jobs each); duplicate processing left the variant manifest unchanged. Earlier SQLite worker batch: 48 assets, 108 variants, 86.37% aggregate reduction, with a transient SQLite lock recovered.
 
 The closure branch adds terminal missing-original failure, failed-job persistence, and operator redrive with restored source. Hard-kill orphan cleanup and cloud storage remain unverified. See [acceptance scope](docs/ACCEPTANCE.md), [security](docs/SECURITY.md) and [deployment](docs/DEPLOYMENT.md). No production deployment, CD pipeline, independent penetration test or universal security guarantee is claimed.
+
+## V8 verified acceptance
+
+[Manual CI run 46194445952](https://github.com/MohebHuani/media-pipeline-async-worker/actions/runs/46194445952) completed successfully on 28 November 2026 at the exact V8 commit. Each of SQLite and MySQL passed 13 tests / 67 assertions. The real Redis, isolated image build and strict Trivy HIGH/CRITICAL gates passed at the run date. See [acceptance record](docs/ACCEPTANCE.md) for evidence limitations and scope. This is a personal engineering reference, not a deployed production service.
