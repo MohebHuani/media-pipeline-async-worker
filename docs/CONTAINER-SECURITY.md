@@ -10,3 +10,7 @@ V7 hosted contracts and recovery checks passed; the strict Trivy HIGH/CRITICAL i
 Base images are pinned. APK security updates use signed stable repositories at build time; derived bytes are not assumed reproducible across dates. CI tests remediated Compose MySQL/Redis services using loopback-only ports and disposable volumes; scans all five service images, including worker. No vulnerability exclusions or threshold relaxation.
 
 Hosted rebuild, service contracts and clean HIGH/CRITICAL results are required before acceptance. No production deployment or independent security certification is claimed.
+
+## Recorded V8 outcome
+
+[Run 46194445952](https://github.com/MohebHuani/media-pipeline-async-worker/actions/runs/46194445952) passed on 28 November 2026, including the strict five-image HIGH/CRITICAL gate. The original run logs were retained; the scanner JSON artifact is currently unavailable. Rebuilt images can differ over time; reassess at release or deployment.

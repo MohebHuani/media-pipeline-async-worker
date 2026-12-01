@@ -6,4 +6,6 @@ Nine synthetic images processed by three Redis queue workers (3 jobs each); dupl
 
 The closure branch adds terminal missing-original failure, failed-job persistence, and operator redrive with restored source. Hard-kill orphan cleanup and cloud storage remain unverified.
 
-Container vulnerability scan is configured on the closure branch, not yet passed. Failed-job payloads and exception details are sensitive operational records; restrict access and define retention. No claim of OWASP certification, no production data, no public release. See [threat model](THREAT-MODEL.md), [acceptance](ACCEPTANCE.md) and [operations](OPERATIONS-RUNBOOK.md).
+The strict container scan gate passed on the V8 closure commit at the run date. Failed-job payloads and exception details are sensitive operational records; restrict access and define retention. No claim of OWASP certification, no production data, no public release. See [threat model](THREAT-MODEL.md), [acceptance](ACCEPTANCE.md) and [operations](OPERATIONS-RUNBOOK.md).
+
+V8 evidence: [run 46194445952](https://github.com/MohebHuani/media-pipeline-async-worker/actions/runs/46194445952), 28 November 2026. Strict Trivy exit gate passed; raw logs and successful job metadata were preserved. The individual scanner JSON is currently unavailable; results are historical, not a guarantee of current dependency security. See [V8 acceptance](ACCEPTANCE.md).
